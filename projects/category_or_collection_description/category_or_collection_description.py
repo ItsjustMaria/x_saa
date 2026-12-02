@@ -12,6 +12,7 @@ import re
 import logging
 from pathlib import Path
 import time
+import numpy as np
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 #WORK_REPO = Path(r"C:\\Users\\swart053\\Documents\\VSC\\saa-nexus-scripts") # Adjust base path based on location
@@ -186,43 +187,88 @@ def get_with_retry(api, uuid, log, attempts=4):
 # -----------------------------------
 # PATTERNS
 # -----------------------------------
-groepen = pd.read_csv(
+def find_type(column):
+
+    mask = df[column].isna()
+    df.loc[mask, column] = df.loc[mask, type]
+    
+    return gr_type
+
+def add_type_to_df(df, column):
+
+    gr_type = find_type(column)
+    mask = df[column].isna()
+    df.loc[mask, column] = df.loc[mask, gr_type]
+    
+    return df
+
+groups = pd.read_csv(
     data, sep=';', index_col=0,
     low_memory=False,
     dtype='string',                # every column comes in as pandas type string where NaN stays a string
     keep_default_na=False,    # "" stays "" instead of becoming NaN/float coercion attempts
 )
 
-print(groepen)
+print(groups)
 vb_pattern = r"^(vb.*|\d+\s?[a-zA-Z]?\s?(,|-|en)\s?\d+\s?[a-zA-Z]?(\s?(,|-|en)\s?\d+\s?[a-zA-Z]?)*)$"
-# VBs zijn groepscodes met woord 'vb', of de combinatie van [nummer] [optionele letter] [komma / streepje / 'en'] [nummer] [optionele letter] en dat herhalend, dus bijvoorbeeld '112A - 113D, 115 en 118D'
-vb = groepen[groepen['Series.rico:identifier'].str.contains(vb_pattern, case=False, na=False)]
+# Collection Descriptions [CD's] are group codes with the letters 'vb', or the combination of 
+# [number] [optional letter] [comma / dash / 'en'] [number] [optional letter] and this repeating, 
+# so for instance '112A - 113D, 115 en 118D'
+vb = groups[groups['Series.rico:identifier'].str.contains(vb_pattern, case=False, na=False)]
+# exact literal 'vb' (any casing) IS the collection-description marker
+groups['code_type'] = np.where(
+    groups['Series.rico:identifier'].str.strip().str.lower().eq('vb'),
+    'collection_description',
+    groups['code_type']
+)
+
+print (f'My VB:\n{vb}')
 vb[vb['Series.rico:title'].str.contains('geen beschrijving', na=False)]
-# Rubrieken zijn groepscodes 
-# 1) beginnend met [streepje] [cijfer] dus bijvoorbeeld '-1.712 / 2'
-# 2) [nummer] [punt] [nummer] en dat herhalend dus '2.15.3'
-# 3) beginnend met [optionel 1 cijfer] [punt] [2 cijfers] dus '.07.515'
-rubriek = groepen[groepen['Series.rico:identifier'].str.contains(r"^(-\d.*|\d+\.(\d+\.)*\d+\.?|\d?\.\d+\d+.+)$", case=False, na=False)]
-# Alle losse streepjes
-streepje = groepen[groepen['Series.rico:identifier'].str.contains(r"^(\s*-\s*)$", case=False, na=False)].sort_values('Series.rico:title')#.to_csv('los_streepje.csv')
-leeg = groepen[groepen['Series.rico:identifier'].isna()]
-# Lege groepscodes die een datering of uiterlijke vorm hebben
+# Categories are groupcodes 
+# 1) starting with [dash] [number] so for instance '-1.712 / 2'
+# 2) [number] [dot] [number] and this repeating, so '2.15.3'
+# 3) starting with [optionel 1 number] [dot] [2 numbers] so '.07.515'
+category = groups[groups['Series.rico:identifier'].str.contains(r"^(-\d.*|\d+\.(\d+\.)*\d+\.?|\d?\.\d+\d+.+)$", case=False, na=False)]
+# All loose dashes
+dash = groups[groups['Series.rico:identifier'].str.contains(r"^(\s*-\s*)$", case=False, na=False)].sort_values('Series.rico:title').to_csv('loose_dash.csv')
+leeg = groups[groups['Series.rico:identifier'].isna()]
+# empty groupcodes that have a date or exterior form
 leeg[(~leeg['Series.rico:physicalOrLogicalExtent'].isna() | ~leeg['Series.rico:isAssociatedWithDate.rico:hasEndDate'].isna() | ~leeg['Series.rico:isAssociatedWithDate.rico:hasBeginningDate'].isna() | ~leeg['Series.rico:isAssociatedWithDate.rico:expressedDate'].isna())]
-# Lege groepscodes die GEEN datering of uiterlijke vorm hebben
-leeg[(leeg['Series.rico:physicalOrLogicalExtent'].isna() & leeg['Series.rico:isAssociatedWithDate.rico:hasEndDate'].isna() & leeg['Series.rico:isAssociatedWithDate.rico:hasBeginningDate'].isna() & leeg['Series.rico:isAssociatedWithDate.rico:expressedDate'].isna())]
-# Dit is wat bovenstaande nog niet heeft gematcht
-subset = groepen[~groepen['Series.rico:identifier'].str.contains(r"^(-\d.*|\s*-\s*|vb.*|\d+\.(\d+\.)*\d+\.?|\d+[a-zA-Z]? ?- ?\d+[a-zA-Z]?|-\d\.\d+.+|\d?\.\d+\d+.+|\d+ ?, ?\d+|\d+\s?[a-zA-Z]?\s?(,|-|en)\s?\d+\s?[a-zA-Z]?(\s?(,|-|en)\s?\d+\s?[a-zA-Z]?)*)$", case=False, na=True)] #.to_csv('not_matched.csv')
+# empty groupcodes that DONT have a date or exterior form
+leeg[(leeg['Series.rico:physicalOrLogicalExtent'].isna() & leeg['Series.rico:isAssociatedWithDate.rico:hasEndDate'].isna() & leeg['Series.rico:isAssociatedWithDate.rico:hasBeginningDate'].isna() & leeg['Series.rico:isAssociatedWithDate.rico:expressedDate'].isna())].to_csv('leeg.csv')
+# This is what above did not match yet
+subset = groups[~groups['Series.rico:identifier'].str.contains(r"^(-\d.*|\s*-\s*|vb.*|\d+\.(\d+\.)*\d+\.?|\d+[a-zA-Z]? ?- ?\d+[a-zA-Z]?|-\d\.\d+.+|\d?\.\d+\d+.+|\d+ ?, ?\d+|\d+\s?[a-zA-Z]?\s?(,|-|en)\s?\d+\s?[a-zA-Z]?(\s?(,|-|en)\s?\d+\s?[a-zA-Z]?)*)$", case=False, na=True)]#.to_csv('not_matched.csv')
 print(subset)
-# 1 los getal
+# 1 loose number
 subset[subset['Series.rico:identifier'].str.contains(r"^\d$")].sort_values('Series.rico:identifier').to_csv('1_los_getal.csv')
-# Twee of meer losse digits (boven 99 bewerking/vermissing code?)
+# Two  or more loose digits (above 99 alteration / missing codes?)
 subset[subset['Series.rico:identifier'].str.contains(r"^\d\d+$")].sort_values('Series.rico:identifier').to_csv('2_of_meer_losse_getallen.csv')
-# Al het resterende met een punt
+# All remaining with a point
 subset[subset['Series.rico:identifier'].str.contains(r"\.")].sort_values('Series.rico:identifier').to_csv('resterende_met_punt.csv')
-# Al het resterende met een streepje
+# All remaining with a dash
 subset[subset['Series.rico:identifier'].str.contains("-")].sort_values('Series.rico:identifier').to_csv('resterende_met_streepje.csv')
-# Romeins cijfer, losse letter, code ZWA, code Eil
+# Romam numeral, looase letter, code ZWA, code Eil
 subset[~subset['Series.rico:identifier'].str.contains(r"\.|^\d+$|-")].sort_values('Series.rico:identifier').to_csv('laatste_restje.csv')
+
+s = groups['Series.rico:identifier'].astype('string').str.strip()
+import html
+s = s.apply(html.unescape) 
+
+sig = (s.str.upper()
+        .str.replace(r'\d+', '9', regex=True)
+        .str.replace(r'[A-Z]+', 'A', regex=True))
+
+families = s.to_frame('identifier').assign(shape=sig)
+print(families.groupby('shape')['identifier']
+        .agg(['count', lambda x: ', '.join(x.dropna().unique()[:5])]))
+
+fam = (families.groupby('shape')['identifier'].agg(count='count', examples=lambda x: ', '.join(x.dropna().unique()[:5])).sort_values('count', ascending=False))
+print(fam.head(30))   # or fam.to_csv('families.csv') for the full picture
+
+alpha_rows = groups[sig == 'A']
+print(alpha_rows['Series.rico:identifier'].value_counts().head(40))
+
+input('pause')
 
 vb.to_csv('all_VBs.csv')
 # -----------------------------------
